@@ -65,7 +65,7 @@ if (out) {
     const tests = ['tests/race.test.ts', 'tests/coverage/entry.node.mjs',
       'tests/coverage/renderer.node.mjs'];
     for (const test of tests) fs.accessSync(new URL(test, root), fs.constants.R_OK);
-    const run = spawnSync(process.execPath, ['--import', fileURLToPath(import.meta.url), '--test', ...tests],
+    const run = spawnSync(process.execPath, ['--import', import.meta.url, '--test', ...tests],
       { cwd: root, stdio: 'inherit', env: { ...process.env, CINDERLINE_RUN_COVERAGE_DIR: rawDir } });
     if (run.error) throw run.error;
     if (run.status !== 0) throw new Error('Cinderline Run tests failed.');
