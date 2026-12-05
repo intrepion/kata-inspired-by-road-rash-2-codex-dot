@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-test('race entry, touch throttle, visibility pause, sound and locked roads use the real handlers',async()=>{
+import {Race} from '../../src/race.ts';
+
+test('real controls pause, finish, save and advance through the circuit',async(testContext)=>{
  const nodes=new Map(), keys=[], events=new Map(), docEvents=new Map(), drawn=new Set(), gainCalls=[], engineCalls=[];
  const grad={addColorStop(){}};
  const ctx=new Proxy({createLinearGradient:()=>grad,createRadialGradient:()=>grad,fillText(t){drawn.add(t);},measureText(t){return {width:t.length*8};}},{get(o,k){return o[k]??(()=>{});}});
@@ -21,6 +23,11 @@ test('race entry, touch throttle, visibility pause, sound and locked roads use t
  let resumed=0,started=0;
  globalThis.AudioContext=class {currentTime=7;destination={};resume(){resumed++;}createOscillator(){return {start(){started++;},connect(){},frequency:{setTargetAtTime(...a){engineCalls.push(a);}}};}createGain(){return {gain:{setTargetAtTime(...a){gainCalls.push(a);}},connect(){}};}};
  let frame;globalThis.requestAnimationFrame=(cb)=>{frame=cb;};
+ // Observe the active race for steering; all race updates still use the real handler.
+ let current;
+ const update=Race.prototype.update;
+ Race.prototype.update=function(...args){current=this;return update.apply(this,args);};
+ testContext.after(()=>{Race.prototype.update=update;});
  await import('../../src/main.ts');
  assert.match($('overlay').html,/Storage unavailable/);assert.ok($('overlay').stages[1].disabled);
  $('overlay').stages[1].click();
@@ -42,4 +49,46 @@ test('race entry, touch throttle, visibility pause, sound and locked roads use t
  assert.ok(key('Enter',true));assert.equal($('pause').textContent,'Resume (P)');
  assert.ok(key('Enter'));frame(now+=50);assert.equal($('pause').textContent,'Pause (P)');
  assert.ok(key('Escape'));frame(now+=50);assert.equal($('pause').textContent,'Resume (P)');
+
+ // Held inputs drive the real simulation to a result and through road selection.
+ let writes=0,saved;
+ localStorage.setItem=(_,value)=>{writes++;saved=JSON.parse(value);};
+ assert.ok(key('KeyP'));
+ function ride() {
+  key('ArrowUp');key('KeyJ');
+  const up=code=>events.get('keyup')({code});
+  for(let i=0;i<5000&&!['finished','wrecked'].includes(current.phase);i++){
+   const danger=current.cars.find(c=>c.distance-current.distance>0&&c.distance-current.distance<75);
+   const target=danger?(danger.x>0?-.2:.2):0;
+   up('ArrowRight');up('ArrowLeft');
+   if(target-current.x>.025)key('ArrowRight');
+   if(target-current.x<-.025)key('ArrowLeft');
+   frame(now+=1000/30);
+  }
+  up('ArrowUp');up('KeyJ');up('ArrowRight');up('ArrowLeft');
+  assert.equal(current.phase,'finished');
+  assert.ok(current.finishPlace<=3);
+ }
+ ride();
+ assert.equal(writes,1);
+ assert.equal(saved.medals[0],true);
+ assert.equal(saved.unlocked,1);
+ assert.match($('overlay').html,/QUALIFIED/);
+ frame(now+=50);assert.equal(writes,1,'finishing saves only once');
+ $('garage').click();
+ assert.equal($('overlay').stages[1].disabled,false);
+ assert.equal($('overlay').stages[2].disabled,true);
+ assert.match($('overlay').html,/BEST/);
+ $('overlay').stages[1].click();
+ key('Enter');
+ frame(now+=50);
+ assert.equal(current.stage,1);
+ ride();
+ assert.equal(saved.unlocked,2);
+ key('Enter');frame(now+=50);
+ assert.equal(current.stage,2);
+ ride();
+ assert.equal(saved.medals[2],true);
+ assert.match($('overlay').html,/Circuit complete/);
+ assert.match($('overlay').html,/Race again/);
 });
