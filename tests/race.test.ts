@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Race, idleInput } from "../src/race.js";
+import { Race, idleInput, roadTangent, curvature } from "../src/race.js";
 test("throttle builds speed continuously; brakes stop the motorcycle", () => {
   const race = new Race(0);
   race.start();
@@ -307,4 +307,60 @@ test("all three stages are completable and qualification persists through the ci
     assert.equal(save.medals[stage], true);
     assert.equal(save.unlocked, Math.min(2, stage + 1));
   }
+});
+
+test("default road geometry agrees with the first stage", () => {
+  for (const distance of [0, 200, 400]) {
+    assert.equal(roadTangent(distance), roadTangent(distance, 0));
+    assert.equal(curvature(distance), curvature(distance, 0));
+  }
+});
+
+test("an unfinished result never changes a player's save", () => {
+  const r = active();
+  const saved = freshSave();
+  assert.strictEqual(recordResult(saved, r), saved);
+  assert.deepEqual(saved, freshSave());
+  assert.deepEqual(parseSave('{"version":1,"unlocked":"2"}'), freshSave());
+});
+
+test("a shoulder crash returns the rider with a recovery shield", () => {
+  const r = active();
+  r.rivals.forEach((v) => { v.distance = 1000; });
+  r.cars.forEach((v) => { v.distance = 1000; });
+  r.x = 1.5;
+  r.speed = 52;
+  r.update(1 / 60, { ...idleInput, steer: 1, throttle: true });
+  assert.equal(r.phase, "crashed");
+  assert.match(r.message, /shoulder/);
+  assert.equal(r.crashes, 1);
+  advance(r, 4);
+  assert.equal(r.phase, "racing");
+  assert.ok(r.invulnerable > 0);
+  r.x = 1.5;
+  r.speed = 52;
+  r.update(1 / 60, { ...idleInput, steer: 1, throttle: true });
+  assert.equal(r.phase, "racing", "a second collision during the recovery shield is ignored");
+  assert.equal(r.crashes, 1);
+});
+
+
+test("the final rival hit freezes a wreck for the rest of a large update", () => {
+  const r = active();
+  r.condition = 10;
+  r.stamina = 1;
+  const [near, ...others] = r.rivals;
+  near.distance = r.distance + 1;
+  near.x = r.x;
+  near.attack = 0;
+  others.forEach((rival) => { rival.distance = 120; });
+  r.start();
+  assert.equal(r.phase, "racing", "start cannot reset an active race");
+  const elapsed = r.time;
+  r.update(0.25, { ...idleInput, throttle: true, nitro: true });
+  assert.equal(r.phase, "wrecked");
+  assert.equal(r.condition, 0);
+  assert.equal(r.crashes, 1);
+  assert.ok(r.time - elapsed < 1/100);
+  assert.equal(r.nitroCharges, 3);
 });
